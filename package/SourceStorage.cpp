@@ -82,6 +82,7 @@ static void boot_log_check(void *, wait_result_t)
 // with one read each. It runs before the boot goes on, prints one line per test into the message buffer, reads the UniPro link
 // attributes, waits for two log rounds to put it on UFS and then restarts into fastboot. Nothing is written.
 extern "C" int native_ufs_part_find(const char *, uint32_t *, uint64_t *, uint64_t *) __attribute__((weak_import));
+extern "C" const char *native_ufs_root_partition(void) __attribute__((weak_import));
 extern "C" int native_ufs_part_read(uint32_t, uint64_t, uint32_t, void *) __attribute__((weak_import));
 extern "C" int native_ufs_dme_get(uint32_t, uint32_t, uint32_t *) __attribute__((weak_import));
 extern "C" int boot_reset_probe(char *, unsigned) __attribute__((weak_import));
@@ -170,7 +171,11 @@ void ufsBench(void)
   if (!&native_ufs_part_find || !&native_ufs_part_read) { printf("ufsbench: driver exports missing\n"); return; }
   for (unsigned waited = 0; waited < 300 && !boot_log_rounds; ++waited) IOSleep(100);   // the log writer is running
   uint32_t lun = 0; uint64_t part = 0, partBlocks = 0;
-  if (!native_ufs_part_find("userdata", &lun, &part, &partBlocks)) { printf("ufsbench: no userdata\n"); return; }
+  const char *rootPart = &native_ufs_root_partition ? native_ufs_root_partition() : "userdata";
+  if (!rootPart || !native_ufs_part_find(rootPart, &lun, &part, &partBlocks)) {
+    printf("ufsbench: no %s\n", rootPart ? rootPart : "root partition");
+    return;
+  }
   uint8_t *probe = static_cast<uint8_t *>(IOMallocAligned(4096, 4096));
   if (!probe) return;
   if (&native_ufs_dme_get) {
@@ -185,7 +190,7 @@ void ufsBench(void)
     }
   }
   const uint64_t first = part + (1ULL << 20) / 4096, blocks = (14304ULL << 20) / 4096;
-  printf("ufsbench userdata lun=%u first=%llu blocks=%llu region=%llu+%llu\n", lun, (unsigned long long)part,
+  printf("ufsbench %s lun=%u first=%llu blocks=%llu region=%llu+%llu\n", rootPart, lun, (unsigned long long)part,
          (unsigned long long)partBlocks, (unsigned long long)first, (unsigned long long)blocks);
   BenchWorker *workers = static_cast<BenchWorker *>(IOMallocZero(sizeof(BenchWorker) * 32));
   if (!workers) { printf("ufsbench: no memory\n"); return; }

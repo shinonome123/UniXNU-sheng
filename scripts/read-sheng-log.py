@@ -282,7 +282,7 @@ class Shell:
         return bytes(data)
 
 
-def fetch(port_path, out, reboot, retries=6, expected_tag=None):
+def fetch(port_path, out, reboot, retries=6, expected_tag=None, part_name='unixnu'):
     shell = Shell(port_path)
     run = shell.run
     def pull(path, timeout=120):
@@ -296,10 +296,12 @@ def fetch(port_path, out, reboot, retries=6, expected_tag=None):
     h = header(window)
     if expected_tag and h['tag'].split(b'\0', 1)[0].decode(errors='replace') != expected_tag:
         h['export_bytes'] = h['diag_bytes'] = 0
-    # The export region below the window, read from userdata on the reader (the same partition lookup as its init).
+    # The export region below the window, read from the target partition on the reader (the same partition lookup as its init).
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', part_name):
+        raise SystemExit(f'invalid partition name: {part_name!r}')
     def region(first, size, name):
         blocks = (size + BLOCK - 1) // BLOCK
-        made = run('P=; for u in /sys/class/block/*/uevent; do grep -q "^PARTNAME=userdata$" "$u" && P=$(basename $(dirname "$u")); done; '
+        made = run(f'P=; for u in /sys/class/block/*/uevent; do grep -q "^PARTNAME={part_name}$" "$u" && P=$(basename $(dirname "$u")); done; '
                    'B=$(( $(cat /sys/class/block/$P/size) / 8 )); '
                    f'dd if=/dev/$P of=/run/{name}.bin bs=4096 skip=$((B - {LOG_BLOCKS} - {h["export_below"]} + {first})) '
                    f'count={blocks} 2>/dev/null; wc -c < /run/{name}.bin', 300)
@@ -333,6 +335,7 @@ def main():
     ap.add_argument('--decode', type=Path)
     ap.add_argument('--prev', type=Path, help="kern.unixnu_prev_log output: the previous run's log, copied by the next run")
     ap.add_argument('--expected-tag')
+    ap.add_argument('--part', default='unixnu', help='Target GPT partition name (default: unixnu)')
     a = ap.parse_args()
     if a.decode:
         decode(a.decode.read_bytes(), a.out, a.expected_tag)
@@ -340,7 +343,7 @@ def main():
     if a.prev:
         decode(prev_window(a.prev.read_bytes()), a.out, a.expected_tag)
         return
-    fetch(a.port or find_port(a.wait), a.out, not a.no_reboot, expected_tag=a.expected_tag)
+    fetch(a.port or find_port(a.wait), a.out, not a.no_reboot, expected_tag=a.expected_tag, part_name=a.part)
 
 
 if __name__ == '__main__':
